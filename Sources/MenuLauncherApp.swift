@@ -1,5 +1,4 @@
 import AppKit
-import QuartzCore
 import SwiftUI
 
 @main
@@ -35,14 +34,6 @@ final class GlassLauncherPanel: NSPanel {
     }
 }
 
-final class ShadowContainerView: NSView {
-    var onBackgroundClick: (() -> Void)?
-
-    override func mouseDown(with event: NSEvent) {
-        onBackgroundClick?()
-    }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
@@ -51,12 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let viewModel = LauncherViewModel()
     private var globalMouseMonitor: Any?
 
-    private let cardSize = NSSize(width: 600, height: 650)
-    private let shadowMargin: CGFloat = 12
+    private let panelSize = NSSize(width: 600, height: 650)
     private let cornerRadius: CGFloat = 22
-    private var outerPanelSize: NSSize {
-        NSSize(width: cardSize.width + shadowMargin * 2, height: cardSize.height + shadowMargin * 2)
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         viewModel.onClosePopover = { [weak self] in
@@ -92,18 +79,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func configurePanel() {
-        let totalRect = NSRect(origin: .zero, size: outerPanelSize)
-        let cardRect = NSRect(x: shadowMargin, y: shadowMargin, width: cardSize.width, height: cardSize.height)
+        let rect = NSRect(origin: .zero, size: panelSize)
 
         let panel = GlassLauncherPanel(
-            contentRect: totalRect,
+            contentRect: rect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        // Disable WindowServer rectangular shadow/rim bezel so no 90-degree outline appears outside rounded glass
+        // No shadow and no WindowServer rectangular rim bezel — pure rounded Liquid Glass edge
         panel.hasShadow = false
         panel.level = .statusBar
         panel.isMovableByWindowBackground = false
@@ -113,60 +99,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.closePanel()
         }
 
-        let container = ShadowContainerView(frame: totalRect)
-        container.wantsLayer = true
-        container.onBackgroundClick = { [weak self] in
-            self?.closePanel()
-        }
-
-        // Pure rounded-rect outer drop shadow masked outside the card so transparent glass stays completely clean
-        let shadowHost = CALayer()
-        shadowHost.frame = totalRect
-
-        let caster = CALayer()
-        caster.frame = cardRect
-        caster.shadowPath = CGPath(
-            roundedRect: CGRect(origin: .zero, size: cardSize).insetBy(dx: 0.5, dy: 0.5),
-            cornerWidth: cornerRadius,
-            cornerHeight: cornerRadius,
-            transform: nil
-        )
-        caster.shadowColor = NSColor.black.cgColor
-        caster.shadowOpacity = 0.14
-        caster.shadowRadius = 5
-        caster.shadowOffset = CGSize(width: 0, height: -2)
-        shadowHost.addSublayer(caster)
-
-        let cutout = CAShapeLayer()
-        let maskPath = CGMutablePath()
-        maskPath.addRect(totalRect)
-        maskPath.addPath(
-            CGPath(
-                roundedRect: cardRect,
-                cornerWidth: cornerRadius,
-                cornerHeight: cornerRadius,
-                transform: nil
-            )
-        )
-        cutout.path = maskPath
-        cutout.fillRule = .evenOdd
-        shadowHost.mask = cutout
-
-        container.layer?.addSublayer(shadowHost)
-
         let hostingView = NSHostingView(rootView: LauncherView(viewModel: viewModel))
-        hostingView.frame = NSRect(origin: .zero, size: cardSize)
+        hostingView.frame = rect
         hostingView.autoresizingMask = [.width, .height]
 
         if #available(macOS 26.0, *) {
-            let glassView = NSGlassEffectView(frame: cardRect)
+            let glassView = NSGlassEffectView(frame: rect)
+            glassView.autoresizingMask = [.width, .height]
             glassView.cornerRadius = cornerRadius
             glassView.style = .clear
             glassView.contentView = hostingView
-            container.addSubview(glassView)
+            panel.contentView = glassView
             self.glassEffectView = glassView
         } else {
-            let visualEffect = NSVisualEffectView(frame: cardRect)
+            let visualEffect = NSVisualEffectView(frame: rect)
+            visualEffect.autoresizingMask = [.width, .height]
             visualEffect.blendingMode = .behindWindow
             visualEffect.material = .hudWindow
             visualEffect.state = .active
@@ -174,11 +121,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             visualEffect.layer?.cornerRadius = cornerRadius
             visualEffect.layer?.masksToBounds = true
             visualEffect.addSubview(hostingView)
-            container.addSubview(visualEffect)
+            panel.contentView = visualEffect
             self.glassEffectView = visualEffect
         }
 
-        panel.contentView = container
         self.panel = panel
     }
 
@@ -242,18 +188,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let screen = buttonWindow.screen ?? NSScreen.main ?? NSScreen.screens[0]
         let visibleFrame = screen.visibleFrame
 
-        var cardX = buttonScreenRect.midX - cardSize.width / 2
-        let minCardX = visibleFrame.minX + 8
-        let maxCardX = visibleFrame.maxX - cardSize.width - 8
-        cardX = min(maxCardX, max(minCardX, cardX))
+        var originX = buttonScreenRect.midX - panelSize.width / 2
+        let minX = visibleFrame.minX + 8
+        let maxX = visibleFrame.maxX - panelSize.width - 8
+        originX = min(maxX, max(minX, originX))
 
-        var cardY = buttonScreenRect.minY - cardSize.height - 6
-        if cardY < visibleFrame.minY + 8 {
-            cardY = visibleFrame.minY + 8
+        var originY = buttonScreenRect.minY - panelSize.height - 6
+        if originY < visibleFrame.minY + 8 {
+            originY = visibleFrame.minY + 8
         }
 
-        let panelOrigin = NSPoint(x: cardX - shadowMargin, y: cardY - shadowMargin)
-        panel.setFrame(NSRect(origin: panelOrigin, size: outerPanelSize), display: true)
+        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: panelSize), display: true)
         viewModel.prepareForOpen(openSupport: showSupport)
 
         NSApp.activate(ignoringOtherApps: true)
@@ -280,8 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                let cardScreenRect = self.panel.frame.insetBy(dx: self.shadowMargin, dy: self.shadowMargin)
-                if !self.isMouseOverStatusButton() && !cardScreenRect.contains(NSEvent.mouseLocation) {
+                if !self.isMouseOverStatusButton() && !self.panel.frame.contains(NSEvent.mouseLocation) {
                     self.closePanel()
                 }
             }
