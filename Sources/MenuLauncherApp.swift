@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var globalMouseMonitor: Any?
 
     private let cardSize = NSSize(width: 600, height: 650)
-    private let shadowMargin: CGFloat = 24
+    private let shadowMargin: CGFloat = 12
     private let cornerRadius: CGFloat = 22
     private var outerPanelSize: NSSize {
         NSSize(width: cardSize.width + shadowMargin * 2, height: cardSize.height + shadowMargin * 2)
@@ -132,9 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             transform: nil
         )
         caster.shadowColor = NSColor.black.cgColor
-        caster.shadowOpacity = 0.22
-        caster.shadowRadius = 14
-        caster.shadowOffset = CGSize(width: 0, height: -5)
+        caster.shadowOpacity = 0.14
+        caster.shadowRadius = 5
+        caster.shadowOffset = CGSize(width: 0, height: -2)
         shadowHost.addSublayer(caster)
 
         let cutout = CAShapeLayer()
