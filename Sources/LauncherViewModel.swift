@@ -338,27 +338,81 @@ final class LauncherViewModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([app.url])
     }
 
+    private var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/io.github.MenuLauncher.MenuLauncher.plist")
+    }
+
+    private func resolveLoginExecutablePath() -> String? {
+        let fm = FileManager.default
+        let installedExec = "/Applications/MenuLauncher.app/Contents/MacOS/MenuLauncher"
+        let currentBundlePath = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+
+        if currentBundlePath.hasPrefix("/Volumes/") {
+            return fm.isExecutableFile(atPath: installedExec) ? installedExec : nil
+        }
+        if fm.isExecutableFile(atPath: installedExec) {
+            return installedExec
+        }
+        return Bundle.main.executableURL?.resolvingSymlinksInPath().path
+    }
+
+    private func writeLaunchAgentPlist(executablePath: String) throws {
+        let fm = FileManager.default
+        let agentsDir = launchAgentURL.deletingLastPathComponent()
+        if !fm.fileExists(atPath: agentsDir.path) {
+            try fm.createDirectory(at: agentsDir, withIntermediateDirectories: true)
+        }
+
+        let plist: [String: Any] = [
+            "Label": "io.github.MenuLauncher.MenuLauncher",
+            "ProgramArguments": [executablePath],
+            "RunAtLoad": true,
+            "ProcessType": "Interactive",
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: launchAgentURL, options: .atomic)
+    }
+
     func syncLaunchAtLoginState() {
-        if #available(macOS 13.0, *) {
-            launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: launchAgentURL.path) {
+            launchAtLoginEnabled = true
+            // Auto-heal executable path if app was moved to /Applications
+            if let targetExec = resolveLoginExecutablePath(),
+               let existing = NSDictionary(contentsOf: launchAgentURL),
+               let args = existing["ProgramArguments"] as? [String],
+               args.first != targetExec {
+                try? writeLaunchAgentPlist(executablePath: targetExec)
+            }
+        } else if #available(macOS 13.0, *), SMAppService.mainApp.status == .enabled {
+            launchAtLoginEnabled = true
+        } else {
+            launchAtLoginEnabled = false
         }
     }
 
     func toggleLaunchAtLogin() {
-        if #available(macOS 13.0, *) {
-            let service = SMAppService.mainApp
-            do {
-                if service.status == .enabled {
-                    try service.unregister()
-                    showTransientBanner(strings.launchAtLoginDisabled)
-                } else {
-                    try service.register()
-                    showTransientBanner(strings.launchAtLoginEnabled)
-                }
-            } catch {
-                showTransientBanner(strings.moveToApplicationsHint)
+        let fm = FileManager.default
+        if launchAtLoginEnabled {
+            try? fm.removeItem(at: launchAgentURL)
+            if #available(macOS 13.0, *), SMAppService.mainApp.status == .enabled {
+                try? SMAppService.mainApp.unregister()
             }
-            launchAtLoginEnabled = (service.status == .enabled)
+            launchAtLoginEnabled = false
+            showTransientBanner(strings.launchAtLoginDisabled)
+        } else {
+            guard let execPath = resolveLoginExecutablePath() else {
+                showTransientBanner(strings.moveToApplicationsHint)
+                return
+            }
+            do {
+                try writeLaunchAgentPlist(executablePath: execPath)
+                launchAtLoginEnabled = true
+                showTransientBanner(strings.launchAtLoginEnabled)
+            } catch {
+                showTransientBanner(error.localizedDescription)
+            }
         }
     }
 
