@@ -103,13 +103,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hostingView.frame = rect
         hostingView.autoresizingMask = [.width, .height]
 
+        // Clip all sublayers (including NSGlassEffectView's internal shadow/backdrop) strictly to the rounded rect
+        let clipContainer = NSView(frame: rect)
+        clipContainer.autoresizingMask = [.width, .height]
+        clipContainer.wantsLayer = true
+        clipContainer.layer?.backgroundColor = NSColor.clear.cgColor
+        clipContainer.layer?.cornerRadius = cornerRadius
+        clipContainer.layer?.cornerCurve = .continuous
+        clipContainer.layer?.masksToBounds = true
+
         if #available(macOS 26.0, *) {
             let glassView = NSGlassEffectView(frame: rect)
             glassView.autoresizingMask = [.width, .height]
+            glassView.wantsLayer = true
+            glassView.layer?.cornerRadius = cornerRadius
+            glassView.layer?.cornerCurve = .continuous
+            glassView.layer?.masksToBounds = true
             glassView.cornerRadius = cornerRadius
             glassView.style = .clear
             glassView.contentView = hostingView
-            panel.contentView = glassView
+            clipContainer.addSubview(glassView)
             self.glassEffectView = glassView
         } else {
             let visualEffect = NSVisualEffectView(frame: rect)
@@ -119,12 +132,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             visualEffect.state = .active
             visualEffect.wantsLayer = true
             visualEffect.layer?.cornerRadius = cornerRadius
+            visualEffect.layer?.cornerCurve = .continuous
             visualEffect.layer?.masksToBounds = true
             visualEffect.addSubview(hostingView)
-            panel.contentView = visualEffect
+            clipContainer.addSubview(visualEffect)
             self.glassEffectView = visualEffect
         }
 
+        panel.contentView = clipContainer
         self.panel = panel
     }
 
